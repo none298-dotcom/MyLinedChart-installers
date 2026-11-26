@@ -28,6 +28,12 @@ jobs:
           repository: none298-dotcom/MyLinedChart
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Stamp build ID
+        shell: bash
+        run: |
+          M=web/public/chart/runtime/providers/runtime-build-marker.js
+          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22

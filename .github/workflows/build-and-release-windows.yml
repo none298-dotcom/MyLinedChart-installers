@@ -84,6 +84,12 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: none298-dotcom/MyLinedChart
+      - name: Stamp build ID
+        shell: bash
+        run: |
+          M=web/public/chart/runtime/providers/runtime-build-marker.js
+          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
           # inputs.ref is unset on the test-only pull_request trigger (see
           # this workflow's own `on:` comment) -- falls back to the branch
           # this widget work actually lives on.
@@ -220,6 +226,12 @@ jobs:
           repository: none298-dotcom/MyLinedChart
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Stamp build ID
+        shell: bash
+        run: |
+          M=web/public/chart/runtime/providers/runtime-build-marker.js
+          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
 
       # ★ Best-effort per build-widget-provider's own header: only fetched
       # when that job actually succeeded (continue-on-error there means its

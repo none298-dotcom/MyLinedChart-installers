@@ -108,6 +108,12 @@ jobs:
           repository: none298-dotcom/MyLinedChart
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Stamp build ID
+        shell: bash
+        run: |
+          M=web/public/chart/runtime/providers/runtime-build-marker.js
+          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
 
       - name: Setup .NET (pinned by windows/WidgetProvider/global.json)
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
@@ -231,6 +237,12 @@ jobs:
           repository: none298-dotcom/MyLinedChart
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Stamp build ID
+        shell: bash
+        run: |
+          M=web/public/chart/runtime/providers/runtime-build-marker.js
+          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
 
       # Best-effort per build-widget-provider's own header: only fetched
       # when that job actually succeeded. windows-app/scripts/
