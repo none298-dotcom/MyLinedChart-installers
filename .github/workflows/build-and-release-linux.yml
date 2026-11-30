@@ -47,6 +47,10 @@ jobs:
         env:
           PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: npm run predist:linux-direct
+      - name: Outside AI agents on Linux (connector tests and stdio smoke)
+        run: |
+          (cd tools/mcp-chart-context && npm ci && node --test *.test.mjs)
+          node scripts/smoke-mcp-stdio.mjs windows-app/build/mcp/index.mjs
       - name: Build AppImage (website edition)
         working-directory: windows-app
         run: |
