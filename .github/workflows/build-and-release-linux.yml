@@ -74,6 +74,26 @@ jobs:
           import -window root shots/linux-45s.png || true
           if kill -0 $PID 2>/dev/null; then echo "ALIVE after 45s" | tee shots/result.txt; else echo "EXITED" | tee shots/result.txt; exit 1; fi
           kill $PID 2>/dev/null || true
+      - name: Connector card in the app (press start, expect running)
+        working-directory: windows-app
+        run: |
+          APP=$(ls dist-linux/*.AppImage | head -1)
+          mkdir -p ui-shots
+          Xvfb :98 -screen 0 1600x1000x24 &
+          sleep 2
+          export DISPLAY=:98
+          "$APP" --no-sandbox --remote-debugging-port=9222 > ui-shots/stdout.log 2> ui-shots/stderr.log &
+          PID=$!
+          node ../scripts/linux-connector-ui-check.mjs ui-shots 9222 | tee ui-shots/check.txt
+          RC=${PIPESTATUS[0]}
+          import -window root ui-shots/linux-after.png || true
+          kill $PID 2>/dev/null || true
+          exit $RC
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: linux-ui-shots
+          path: windows-app/ui-shots
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
