@@ -42,6 +42,11 @@ jobs:
       - name: Install
         working-directory: windows-app
         run: npm ci
+      - name: Stage and verify the bundled Connector (Linux parity with Windows and Mac)
+        working-directory: windows-app
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
+        run: npm run predist:linux-direct
       - name: Build AppImage (website edition)
         working-directory: windows-app
         run: |
