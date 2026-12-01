@@ -1,0 +1,59 @@
+name: checkout-proof
+# Real Windows and Ubuntu desktops: run the app, tap an upgrade button, screenshot the in-app checkout window. Nothing is paid.
+on:
+  workflow_dispatch:
+    inputs:
+      offer_code:
+        description: 'One-use 100% off offer code (blank = look only, no purchase)'
+        required: false
+        default: ''
+      mode:
+        description: 'inapp (pay in the app window) or browser (window blocked, pay in a separate browser)'
+        required: false
+        default: 'inapp'
+      os_list:
+        description: 'Runners as JSON'
+        required: false
+        default: '["windows-latest","ubuntu-latest"]'
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os_list || '["windows-latest","ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      MLC_TEST_OFFER_CODE: ${{ inputs.offer_code }}
+      MLC_TEST_DEBUG: '1'
+      MLC_PROOF_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: none298-dotcom/MyLinedChart
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install app packages
+        working-directory: windows-app
+        run: npm ci --ignore-scripts && node node_modules/electron/install.js
+      - name: Linux display tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick libgtk-3-0 libnss3 libasound2t64 libgbm1 libxss1
+      - name: Run the proof (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        working-directory: windows-app
+        run: node scripts/ci-checkout-proof.mjs ../proof
+      - name: Run the proof (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        working-directory: windows-app
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/ci-checkout-proof.mjs ../proof
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ runner.os }}
+          path: proof
