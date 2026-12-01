@@ -28,12 +28,12 @@ jobs:
       MLC_TEST_DEBUG: '1'
       MLC_PROOF_MODE: ${{ inputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: none298-dotcom/MyLinedChart
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           ref: main
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Install app packages
@@ -52,7 +52,7 @@ jobs:
         timeout-minutes: 8
         working-directory: windows-app
         run: xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/ci-checkout-proof.mjs ../proof
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: proof-${{ runner.os }}
