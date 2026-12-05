@@ -88,7 +88,7 @@ jobs:
         shell: bash
         run: |
           M=web/public/chart/runtime/providers/runtime-build-marker.js
-          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          sed -E -i.bak "s/__MLC_BUILD_ID__ = (hostedSite \? \"web\" : )?\"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
           if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
           # inputs.ref is unset on the test-only pull_request trigger (see
           # this workflow's own `on:` comment) -- falls back to the branch
@@ -230,7 +230,7 @@ jobs:
         shell: bash
         run: |
           M=web/public/chart/runtime/providers/runtime-build-marker.js
-          sed -i.bak "s/__MLC_BUILD_ID__ = \"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
+          sed -E -i.bak "s/__MLC_BUILD_ID__ = (hostedSite \? \"web\" : )?\"dev-local\"/__MLC_BUILD_ID__ = \"$(git rev-parse --short=9 HEAD)\"/" "$M" && rm -f "$M.bak"
           if grep -q 'dev-local' "$M"; then echo "stamp failed"; exit 1; fi
 
       # ★ Best-effort per build-widget-provider's own header: only fetched
