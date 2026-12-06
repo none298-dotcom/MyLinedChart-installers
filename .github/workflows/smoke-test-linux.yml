@@ -14,6 +14,10 @@ on:
         default: ""
 permissions:
   contents: read
+# Test runs say so, so their analytics events never count as real users.
+env:
+  MLC_TEST_RUN: "1"
+
 jobs:
   linux:
     runs-on: ubuntu-latest
