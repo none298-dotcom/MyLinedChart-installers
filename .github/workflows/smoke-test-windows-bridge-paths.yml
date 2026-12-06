@@ -38,6 +38,10 @@ on:
         default: "windows-2025"
         required: false
 
+# Test runs say so, so their analytics events never count as real users.
+env:
+  MLC_TEST_RUN: "1"
+
 jobs:
   bridge-paths:
     runs-on: ${{ inputs.runner || 'windows-2025' }}
