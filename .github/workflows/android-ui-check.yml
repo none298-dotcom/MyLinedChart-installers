@@ -12,6 +12,10 @@ on:
         description: "Space-separated app language codes"
         default: "en ar de es es-mx fr he hi id it ja ko nl pl pt-br sv th tr vi zh-hans zh-hant"
         required: true
+      only:
+        description: "Run one device (blank runs all)"
+        default: ""
+        required: false
 permissions:
   contents: read
 env:
@@ -27,31 +31,40 @@ jobs:
         include:
           - { device: phone, module: app, api: 34, target: google_apis, profile: pixel_7 }
           - { device: tablet, module: app, api: 34, target: google_apis, profile: pixel_tablet }
+          - { device: chromebook, module: app, api: 34, target: google_apis, profile: desktop_large }
           - { device: wear, module: wear, api: 33, target: android-wear, profile: wearos_small_round }
     steps:
+      - if: inputs.only != '' && inputs.only != matrix.device
+        run: echo "SKIP=1" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.SKIP != '1'
         with:
           repository: none298-dotcom/MyLinedChart
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        if: env.SKIP != '1'
         with:
           distribution: temurin
           java-version: 17
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: env.SKIP != '1'
         with:
           node-version: 22
       - name: Build
+        if: env.SKIP != '1'
         working-directory: android-app-src
         run: |
           mkdir -p ../shots
           chmod +x gradlew
           ./gradlew :${{ matrix.module }}:assembleDebug -q > ../shots/build.log 2>&1 || { echo "build failed, see the encrypted upload"; exit 1; }
       - name: Allow hardware acceleration
+        if: env.SKIP != '1'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Write driver
+        if: env.SKIP != '1'
         run: |
           cat > drive.mjs <<'JS'
           import { execSync } from "node:child_process";
@@ -106,6 +119,7 @@ jobs:
           process.exit(failed ? 1 : 0);
           JS
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        if: env.SKIP != '1'
         env:
           LANGS: ${{ inputs.languages }}
           DEVICE: ${{ matrix.device }}
@@ -119,7 +133,7 @@ jobs:
           script: node drive.mjs
       # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
       - name: Encrypt
-        if: always()
+        if: always() && env.SKIP != '1'
         env:
           CERT: ${{ vars.CI_PROOF_CERT }}
         run: |
@@ -127,7 +141,7 @@ jobs:
           printf '%s\n' "$CERT" > ci-cert.pem
           tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out android-${{ matrix.device }}.tar.gz.enc ci-cert.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && env.SKIP != '1'
         with:
           name: android-${{ matrix.device }}
           path: android-${{ matrix.device }}.tar.gz.enc
