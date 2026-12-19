@@ -88,7 +88,8 @@ jobs:
               if (wear) {
                 sh(`adb shell am force-stop ${id}`);
                 sh(`adb shell cmd locale set-app-locales ${id} --locales ${TAG[code] || code}`);
-                launch(); await sleep(8000);
+                launch(); await sleep(code === "en" ? 40000 : 12000);
+                launch(); await sleep(5000);
                 note(`${code}: opened`);
               } else {
                 launch(); await sleep(code === "en" ? 25000 : 4000);
