@@ -1,0 +1,68 @@
+name: Mac UI check
+# Builds the Mac app from a private-repo ref, opens it in every app language, and screenshots each one. Test only.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Private-repo branch/tag/SHA"
+        default: "main"
+        required: true
+      languages:
+        description: "Space-separated app language codes"
+        default: "en ar de es es-mx fr he hi id it ja ko nl pl pt-br sv th tr vi zh-hans zh-hant"
+        required: true
+permissions:
+  contents: read
+env:
+  MLC_TEST_RUN: "1"
+jobs:
+  ui:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/MyLinedChart
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Build
+        run: |
+          mkdir -p shots
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          PROJ=$(sed -n 's/^XCODE_PROJECT="$PROJECT_DIR\/\(.*\)"/\1/p' build-native-app.sh)
+          SCHEME=$(sed -n 's/^XCODE_SCHEME="\(.*\)"/\1/p' build-native-app.sh)
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -derivedDataPath "$PWD/dd" CODE_SIGNING_ALLOWED=NO build > shots/build.log 2>&1 || { echo "build failed, see the encrypted upload"; exit 1; }
+          APP=dd/Build/Products/Release/MyLinedChart.app
+          mkdir -p "$APP/Contents/Resources/chart" && cp -R web/public/chart/. "$APP/Contents/Resources/chart/"
+          cp mac-app-src/Info.plist "$APP/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP" >> shots/build.log 2>&1
+      - name: Open every language and screenshot
+        env:
+          LANGS: ${{ inputs.languages }}
+        run: |
+          APP=$PWD/dd/Build/Products/Release/MyLinedChart.app
+          bad=0
+          for code in $LANGS; do
+            case $code in es-mx) tag=es-MX;; pt-br) tag=pt-BR;; zh-hans) tag=zh-Hans;; zh-hant) tag=zh-Hant;; *) tag=$code;; esac
+            "$APP/Contents/MacOS/MyLinedChart" -AppleLanguages "($tag)" -AppleLocale "${tag//-/_}" >> shots/app.log 2>&1 &
+            PID=$!
+            sleep 20
+            if kill -0 $PID 2>/dev/null; then screencapture -x "shots/$code.png" && echo "$code: shot" >> shots/results.txt || bad=$((bad+1)); else echo "$code: app exited" >> shots/results.txt; bad=$((bad+1)); fi
+            kill $PID 2>/dev/null || true; sleep 2
+          done
+          echo "languages with problems: $bad"
+          [ $bad -eq 0 ]
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt
+        if: always()
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+        run: |
+          [ -d shots ] || { echo "nothing to upload"; exit 0; }
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out mac-ui.tar.gz.enc ci-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: mac-ui
+          path: mac-ui.tar.gz.enc
