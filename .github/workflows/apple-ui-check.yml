@@ -12,6 +12,10 @@ on:
         description: "Space-separated app language codes"
         default: "en ar de es es-mx fr he hi id it ja ko nl pl pt-br sv th tr vi zh-hans zh-hant"
         required: true
+      only:
+        description: "Run one device (blank runs all)"
+        default: ""
+        required: false
 permissions:
   contents: read
 env:
@@ -27,14 +31,19 @@ jobs:
         include:
           - { device: iphone, scheme_sdk: iphonesimulator, os: iOS, match: "iPhone .*Pro Max" }
           - { device: ipad, scheme_sdk: iphonesimulator, os: iOS, match: "iPad Pro.*13" }
+          - { device: duo, scheme_sdk: iphonesimulator, os: iOS, match: "iPhone Duo" }
           - { device: watch, scheme_sdk: watchsimulator, os: watchOS, match: "Apple Watch (Series|Ultra)" }
     steps:
+      - if: inputs.only != '' && inputs.only != matrix.device
+        run: echo "SKIP=1" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: env.SKIP != '1'
         with:
           repository: none298-dotcom/MyLinedChart
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
       - name: Build
+        if: env.SKIP != '1'
         run: |
           mkdir -p shots
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
@@ -42,6 +51,7 @@ jobs:
           if [ "${{ matrix.device }}" = watch ]; then pick="-target MyLinedChartWatch -sdk watchsimulator SYMROOT=$PWD/dd"; else pick="-scheme MyLinedChartiOS -destination generic/platform=iOS\ Simulator -derivedDataPath $PWD/dd"; fi
           eval "xcodebuild -project MyLinedChartiOS.xcodeproj $pick -configuration Debug CODE_SIGNING_ALLOWED=NO build" > shots/build.log 2>&1 || { echo "build failed, see the encrypted upload"; exit 1; }
       - name: Open every language and screenshot
+        if: env.SKIP != '1'
         env:
           LANGS: ${{ inputs.languages }}
           MATCH: ${{ matrix.match }}
@@ -76,7 +86,7 @@ jobs:
           [ $bad -eq 0 ]
       # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
       - name: Encrypt
-        if: always()
+        if: always() && env.SKIP != '1'
         env:
           CERT: ${{ vars.CI_PROOF_CERT }}
         run: |
@@ -84,7 +94,7 @@ jobs:
           printf '%s\n' "$CERT" > ci-cert.pem
           tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out apple-${{ matrix.device }}.tar.gz.enc ci-cert.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && env.SKIP != '1'
         with:
           name: apple-${{ matrix.device }}
           path: apple-${{ matrix.device }}.tar.gz.enc
