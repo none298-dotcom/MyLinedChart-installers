@@ -59,7 +59,8 @@ jobs:
           [ -n "$UDID" ] || { echo "no matching simulator"; exit 1; }
           xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
           if [ "$DEVICE" = watch ]; then name=MyLinedChartWatch.app; else name=MyLinedChartiOS.app; fi
-          APP=$(find dd -type d \( -name "$name" -o -name "MyLinedChart*.app" \) -path '*simulator*' | grep -v '/Watch/\|PlugIns' | head -1)
+          if [ "$DEVICE" = watch ]; then sdk=watchsimulator; else sdk=iphonesimulator; fi
+          APP=$(find dd -type d -name "MyLinedChart*.app" -path "*-$sdk/*" | grep -v '/Watch/\|PlugIns' | head -1)
           xcrun simctl install "$UDID" "$APP"
           ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           bad=0
