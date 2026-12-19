@@ -1,0 +1,132 @@
+name: Android UI check
+# Builds the debug apps from a private-repo ref, opens them on phone, tablet and
+# Wear emulators in every app language, and screenshots each one. Test only.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Private-repo branch/tag/SHA"
+        default: "main"
+        required: true
+      languages:
+        description: "Space-separated app language codes"
+        default: "en ar de es es-mx fr he hi id it ja ko nl pl pt-br sv th tr vi zh-hans zh-hant"
+        required: true
+permissions:
+  contents: read
+env:
+  MLC_TEST_RUN: "1"
+jobs:
+  ui:
+    name: ${{ matrix.device }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: phone, module: app, api: 34, target: google_apis, profile: pixel_7 }
+          - { device: tablet, module: app, api: 34, target: google_apis, profile: pixel_tablet }
+          - { device: wear, module: wear, api: 33, target: android-wear, profile: wearos_small_round }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/MyLinedChart
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Build
+        working-directory: android-app-src
+        run: |
+          mkdir -p ../shots
+          chmod +x gradlew
+          ./gradlew :${{ matrix.module }}:assembleDebug -q > ../shots/build.log 2>&1 || { echo "build failed, see the encrypted upload"; exit 1; }
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Write driver
+        run: |
+          cat > drive.mjs <<'JS'
+          import { execSync } from "node:child_process";
+          import fs from "node:fs";
+          const PKG = "com.littlebirdtrading.mylinedchart";
+          const sh = c => execSync(c, { maxBuffer: 64 * 1024 * 1024 });
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const shot = n => fs.writeFileSync(`shots/${n}.png`, sh("adb exec-out screencap -p"));
+          const note = t => fs.appendFileSync("shots/results.txt", t + "\n");
+          const TAG = { "es-mx": "es-MX", "pt-br": "pt-BR", "zh-hans": "zh-CN", "zh-hant": "zh-TW" };
+          const wear = process.env.DEVICE === "wear";
+          const apk = sh(`find android-app-src/${wear ? "wear" : "app"}/build/outputs/apk/debug -name '*.apk'`).toString().trim().split("\n")[0];
+          sh(`adb install -r -g "${apk}"`);
+          const id = sh("adb shell pm list packages " + PKG).toString().trim().split("\n")[0].replace("package:", "");
+          const launch = () => sh(`adb shell monkey -p ${id} -c android.intent.category.LAUNCHER 1`);
+          async function evaluate(expr) {
+            const pid = sh(`adb shell pidof ${id}`).toString().trim().split(" ")[0];
+            sh(`adb forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
+            const list = await (await fetch("http://127.0.0.1:9333/json")).json();
+            const page = list.find(x => x.type === "page" && /chart/.test(x.url));
+            const ws = new WebSocket(page.webSocketDebuggerUrl);
+            await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+            const out = await new Promise((res, rej) => {
+              setTimeout(() => rej(new Error("timeout")), 30000);
+              ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) res(d.result?.result?.value); };
+              ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: expr, returnByValue: true } }));
+            });
+            ws.close();
+            return out;
+          }
+          let failed = 0;
+          for (const code of process.env.LANGS.trim().split(/\s+/)) {
+            try {
+              if (wear) {
+                sh(`adb shell am force-stop ${id}`);
+                sh(`adb shell cmd locale set-app-locales ${id} --locales ${TAG[code] || code}`);
+                launch(); await sleep(8000);
+                note(`${code}: opened`);
+              } else {
+                launch(); await sleep(code === "en" ? 25000 : 4000);
+                await evaluate(`localStorage.setItem("mlc.appLanguage","${code}"); setTimeout(()=>location.reload(),300); 1`);
+                await sleep(12000);
+                const got = await evaluate("window.MLCI18n && window.MLCI18n.code");
+                note(`${code}: page reports ${got}`);
+                if (got !== code) failed++;
+              }
+              shot(code);
+            } catch (e) { failed++; note(`${code}: FAILED ${e.message}`); try { shot(code + "-failed"); } catch {} }
+          }
+          console.log(`languages with problems: ${failed}`);
+          process.exit(failed ? 1 : 0);
+          JS
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          LANGS: ${{ inputs.languages }}
+          DEVICE: ${{ matrix.device }}
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          script: node drive.mjs
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt
+        if: always()
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+        run: |
+          [ -d shots ] || { echo "nothing to upload"; exit 0; }
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out android-${{ matrix.device }}.tar.gz.enc ci-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: android-${{ matrix.device }}
+          path: android-${{ matrix.device }}.tar.gz.enc
