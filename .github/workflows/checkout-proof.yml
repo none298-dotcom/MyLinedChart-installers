@@ -24,10 +24,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
-      MLC_TEST_OFFER_CODE: ${{ inputs.offer_code }}
       MLC_TEST_DEBUG: '1'
       MLC_PROOF_MODE: ${{ inputs.mode }}
     steps:
+      - name: Hide the offer code
+        shell: bash
+        run: |
+          code=$(node -p "require(process.env.GITHUB_EVENT_PATH).inputs.offer_code || ''")
+          if [ -n "$code" ]; then echo "::add-mask::$code"; echo "MLC_TEST_OFFER_CODE=$code" >> "$GITHUB_ENV"; fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: none298-dotcom/MyLinedChart
@@ -46,14 +50,36 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 8
         working-directory: windows-app
-        run: node scripts/ci-checkout-proof.mjs ../proof
+        shell: bash
+        run: mkdir -p ../proof && node scripts/ci-checkout-proof.mjs ../proof > ../proof/run-log.txt 2>&1
       - name: Run the proof (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 8
         working-directory: windows-app
-        run: xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/ci-checkout-proof.mjs ../proof
+        shell: bash
+        run: mkdir -p ../proof && xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/ci-checkout-proof.mjs ../proof > ../proof/run-log.txt 2>&1
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt proof-${{ runner.os }}
+        if: always()
+        shell: bash
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+          FILES: |
+            proof
+        run: |
+          shopt -s nullglob
+          list=()
+          while IFS= read -r p; do
+            p="${p//\\//}"
+            [ -n "$p" ] || continue
+            for m in $p; do [ -e "$m" ] && list+=("$m"); done
+          done <<< "$FILES"
+          if [ ${#list[@]} -eq 0 ]; then echo "nothing to upload"; exit 0; fi
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - "${list[@]}" | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out evidence.tar.gz.enc ci-cert.pem
+          mv evidence.tar.gz.enc "proof-${{ runner.os }}.tar.gz.enc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: proof-${{ runner.os }}
-          path: proof
+          path: proof-${{ runner.os }}.tar.gz.enc

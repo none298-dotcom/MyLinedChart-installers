@@ -216,16 +216,35 @@ jobs:
             Write-Host "OK: the negative control was refused, so a real refusal WOULD be caught"
           }
 
-          Write-Host "----- stdout -----"; if (Test-Path $out) { Get-Content $out }
+          Write-Host "stdout is in the encrypted upload"
           if ($failed) { exit 1 }
 
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt windows-bridge-paths
+        if: always()
+        shell: bash
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+          FILES: |
+            app-stdout.log
+            app-stderr.log
+        run: |
+          shopt -s nullglob
+          list=()
+          while IFS= read -r p; do
+            p="${p//\\//}"
+            [ -n "$p" ] || continue
+            for m in $p; do [ -e "$m" ] && list+=("$m"); done
+          done <<< "$FILES"
+          if [ ${#list[@]} -eq 0 ]; then echo "nothing to upload"; exit 0; fi
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - "${list[@]}" | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out evidence.tar.gz.enc ci-cert.pem
+          mv evidence.tar.gz.enc "windows-bridge-paths.tar.gz.enc"
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-bridge-paths
-          path: |
-            app-stdout.log
-            app-stderr.log
+          path: windows-bridge-paths.tar.gz.enc
           if-no-files-found: warn
           retention-days: 14

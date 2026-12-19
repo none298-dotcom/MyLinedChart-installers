@@ -26,10 +26,29 @@ jobs:
           PRIOR_SHA: ${{ inputs.prior_sha256 }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: ./scripts/verify-windows-updater.ps1 -PriorUrl $env:PRIOR_URL -PriorSha256 $env:PRIOR_SHA -ExpectedVersion $env:EXPECTED_VERSION
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt windows-updater-evidence
+        if: always()
+        shell: bash
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+          FILES: |
+            updater-*.log
+            updater-*.png
+        run: |
+          shopt -s nullglob
+          list=()
+          while IFS= read -r p; do
+            p="${p//\\//}"
+            [ -n "$p" ] || continue
+            for m in $p; do [ -e "$m" ] && list+=("$m"); done
+          done <<< "$FILES"
+          if [ ${#list[@]} -eq 0 ]; then echo "nothing to upload"; exit 0; fi
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - "${list[@]}" | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out evidence.tar.gz.enc ci-cert.pem
+          mv evidence.tar.gz.enc "windows-updater-evidence.tar.gz.enc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: windows-updater-evidence
-          path: |
-            updater-*.log
-            updater-*.png
+          path: windows-updater-evidence.tar.gz.enc
