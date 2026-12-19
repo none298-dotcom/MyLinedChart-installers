@@ -1,0 +1,89 @@
+name: Apple UI check
+# Builds the iOS and Watch apps from a private-repo ref, opens them on iPhone, iPad
+# and Watch simulators in every app language, and screenshots each one. Test only.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Private-repo branch/tag/SHA"
+        default: "main"
+        required: true
+      languages:
+        description: "Space-separated app language codes"
+        default: "en ar de es es-mx fr he hi id it ja ko nl pl pt-br sv th tr vi zh-hans zh-hant"
+        required: true
+permissions:
+  contents: read
+env:
+  MLC_TEST_RUN: "1"
+jobs:
+  ui:
+    name: ${{ matrix.device }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: iphone, scheme_sdk: iphonesimulator, os: iOS, match: "iPhone .*Pro Max" }
+          - { device: ipad, scheme_sdk: iphonesimulator, os: iOS, match: "iPad Pro.*13" }
+          - { device: watch, scheme_sdk: watchsimulator, os: watchOS, match: "Apple Watch (Series|Ultra)" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/MyLinedChart
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - name: Build
+        run: |
+          mkdir -p shots
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          if [ "${{ matrix.device }}" = watch ]; then pick="-target MyLinedChartWatch -sdk watchsimulator SYMROOT=$PWD/dd"; else pick="-scheme MyLinedChartiOS -destination generic/platform=iOS\ Simulator -derivedDataPath $PWD/dd"; fi
+          eval "xcodebuild -project MyLinedChartiOS.xcodeproj $pick -configuration Debug CODE_SIGNING_ALLOWED=NO build" > shots/build.log 2>&1 || { echo "build failed, see the encrypted upload"; exit 1; }
+      - name: Open every language and screenshot
+        env:
+          LANGS: ${{ inputs.languages }}
+          MATCH: ${{ matrix.match }}
+          OS: ${{ matrix.os }}
+          DEVICE: ${{ matrix.device }}
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,os,re,sys
+          d=json.load(sys.stdin)["devices"]
+          ver=lambda k:[int(x) for x in re.findall(r"\d+",k.split("SimRuntime.")[-1])]
+          for k in sorted((k for k in d if "SimRuntime."+os.environ["OS"]+"-" in k), key=ver, reverse=True):
+              for x in d[k]:
+                  if re.search(os.environ["MATCH"],x["name"]): print(x["udid"]); sys.exit()
+          ')
+          [ -n "$UDID" ] || { echo "no matching simulator"; exit 1; }
+          xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
+          if [ "$DEVICE" = watch ]; then name=MyLinedChartWatch.app; else name=MyLinedChartiOS.app; fi
+          APP=$(find dd -type d \( -name "$name" -o -name "MyLinedChart*.app" \) -path '*simulator*' | grep -v '/Watch/\|PlugIns' | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          ID=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          bad=0
+          for code in $LANGS; do
+            case $code in es-mx) tag=es-MX;; pt-br) tag=pt-BR;; zh-hans) tag=zh-Hans;; zh-hant) tag=zh-Hant;; *) tag=$code;; esac
+            xcrun simctl terminate "$UDID" "$ID" 2>/dev/null || true
+            if xcrun simctl launch "$UDID" "$ID" -AppleLanguages "($tag)" -AppleLocale "${tag//-/_}" >/dev/null; then
+              sleep 20
+              xcrun simctl io "$UDID" screenshot "shots/$code.png" >/dev/null 2>&1 && echo "$code: shot" >> shots/results.txt || bad=$((bad+1))
+            else echo "$code: did not launch" >> shots/results.txt; bad=$((bad+1)); fi
+          done
+          echo "languages with problems: $bad"
+          [ $bad -eq 0 ]
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt
+        if: always()
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+        run: |
+          [ -d shots ] || { echo "nothing to upload"; exit 0; }
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out apple-${{ matrix.device }}.tar.gz.enc ci-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: apple-${{ matrix.device }}
+          path: apple-${{ matrix.device }}.tar.gz.enc
