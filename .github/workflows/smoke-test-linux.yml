@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 22
       - name: System packages
-        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb imagemagick libfuse2t64 x11-utils
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb imagemagick libfuse2t64 x11-utils fonts-noto-core fonts-noto-cjk
       - name: Install
         working-directory: windows-app
         run: npm ci
