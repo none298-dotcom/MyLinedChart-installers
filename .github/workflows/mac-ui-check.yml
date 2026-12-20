@@ -18,7 +18,7 @@ env:
 jobs:
   ui:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -35,6 +35,8 @@ jobs:
           APP=dd/Build/Products/Release/MyLinedChart.app
           mkdir -p "$APP/Contents/Resources/chart" && cp -R web/public/chart/. "$APP/Contents/Resources/chart/"
           cp mac-app-src/Info.plist "$APP/Contents/Info.plist"
+          # A .proof bundle id lets MLC_TEST_SKIP_GUIDE open the chart screen instead of the Welcome Guide.
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.littlebirdtrading.mylinedchart.proof" "$APP/Contents/Info.plist"
           codesign --force --deep --sign - "$APP" >> shots/build.log 2>&1
       - name: Open every language and screenshot
         env:
@@ -48,6 +50,11 @@ jobs:
             PID=$!
             sleep 20
             if kill -0 $PID 2>/dev/null; then screencapture -x "shots/$code.png" && echo "$code: shot" >> shots/results.txt || bad=$((bad+1)); else echo "$code: app exited" >> shots/results.txt; bad=$((bad+1)); fi
+            kill $PID 2>/dev/null || true; sleep 2
+            MLC_TEST_SKIP_GUIDE=1 "$APP/Contents/MacOS/MyLinedChart" -AppleLanguages "($tag)" -AppleLocale "${tag//-/_}" >> shots/app.log 2>&1 &
+            PID=$!
+            sleep 20
+            if kill -0 $PID 2>/dev/null; then screencapture -x "shots/$code-chart.png" || bad=$((bad+1)); else echo "$code: app exited before chart shot" >> shots/results.txt; bad=$((bad+1)); fi
             kill $PID 2>/dev/null || true; sleep 2
           done
           echo "languages with problems: $bad"
