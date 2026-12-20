@@ -1,0 +1,95 @@
+name: Linux UI check
+# Runs the Linux (Electron) app from a private-repo ref in every app language and screenshots the welcome and chart screens. Test only.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Private-repo branch/tag/SHA"
+        default: "main"
+        required: true
+      languages:
+        description: "Space-separated app language codes"
+        default: "en ar de es es-mx fr he hi id it ja ko nl pl pt-br sv th tr vi zh-hans zh-hant"
+        required: true
+permissions:
+  contents: read
+env:
+  MLC_TEST_RUN: "1"
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/MyLinedChart
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: windows-app
+        run: |
+          npm ci
+          if [ -x node_modules/.bin/install-electron ]; then npx install-electron --no; fi
+      - name: Open every language and screenshot
+        working-directory: windows-app
+        env:
+          LANGS: ${{ inputs.languages }}
+        run: |
+          mkdir -p shots
+          cat > drive.mjs <<'JS'
+          import { spawn } from "node:child_process";
+          import fs from "node:fs";
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const app = spawn("node_modules/electron/dist/electron", [".", "--no-sandbox", "--remote-debugging-port=9222"], { stdio: ["ignore", fs.openSync("shots/app.log", "w"), "inherit"] });
+          async function send(method, params) {
+            const list = await (await fetch("http://127.0.0.1:9222/json")).json();
+            const page = list.find(x => x.type === "page" && /chart/.test(x.url));
+            const ws = new WebSocket(page.webSocketDebuggerUrl);
+            await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+            const out = await new Promise((res, rej) => {
+              setTimeout(() => rej(new Error("timeout")), 30000);
+              ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id === 1) res(d.result); };
+              ws.send(JSON.stringify({ id: 1, method, params }));
+            });
+            ws.close();
+            return out;
+          }
+          const run = expression => send("Runtime.evaluate", { expression, returnByValue: true }).then(r => r?.result?.value);
+          const shot = async n => fs.writeFileSync(`shots/${n}.png`, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+          let failed = 0;
+          await sleep(30000);
+          for (const code of process.env.LANGS.trim().split(/\s+/)) {
+            try {
+              await run(`localStorage.removeItem("mlc-walkthrough-done-1"); localStorage.setItem("mlc.appLanguage","${code}"); setTimeout(()=>location.reload(),300); 1`);
+              await sleep(12000);
+              const got = await run("window.MLCI18n && window.MLCI18n.code");
+              fs.appendFileSync("shots/results.txt", `${code}: page reports ${got}\n`);
+              if (got !== code) failed++;
+              await shot(code);
+              await run(`localStorage.setItem("mlc-walkthrough-done-1","1"); setTimeout(()=>location.reload(),300); 1`);
+              await sleep(15000);
+              await shot(code + "-chart");
+            } catch (e) { failed++; fs.appendFileSync("shots/results.txt", `${code}: FAILED ${e.message}\n`); }
+          }
+          app.kill();
+          console.log(`languages with problems: ${failed}`);
+          process.exit(failed ? 1 : 0);
+          JS
+          xvfb-run -a -s "-screen 0 1600x1000x24" node drive.mjs
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt
+        if: always()
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+        run: |
+          [ -d windows-app/shots ] || { echo "nothing to upload"; exit 0; }
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - windows-app/shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out linux-ui.tar.gz.enc ci-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: linux-ui
+          path: linux-ui.tar.gz.enc
