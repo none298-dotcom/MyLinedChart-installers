@@ -24,7 +24,7 @@ jobs:
   ui:
     name: ${{ matrix.device }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -113,6 +113,12 @@ jobs:
                 if (got !== code) failed++;
               }
               shot(code);
+              if (!wear) {
+                await evaluate(`localStorage.setItem("mlc-walkthrough-done-1","1"); setTimeout(()=>location.reload(),300); 1`);
+                await sleep(15000);
+                shot(code + "-chart");
+                await evaluate(`localStorage.removeItem("mlc-walkthrough-done-1"); 1`);
+              }
             } catch (e) { failed++; note(`${code}: FAILED ${e.message}`); try { shot(code + "-failed"); } catch {} }
           }
           console.log(`languages with problems: ${failed}`);
