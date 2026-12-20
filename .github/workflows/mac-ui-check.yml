@@ -46,11 +46,17 @@ jobs:
           bad=0
           for code in $LANGS; do
             case $code in es-mx) tag=es-MX;; pt-br) tag=pt-BR;; zh-hans) tag=zh-Hans;; zh-hant) tag=zh-Hant;; *) tag=$code;; esac
+            # Fresh app data per language (throwaway runner), so every language shows the welcome screen.
+            id=com.littlebirdtrading.mylinedchart.proof
+            defaults delete $id >/dev/null 2>&1 || true
+            rm -rf ~/Library/WebKit/$id ~/Library/WebKit/MyLinedChart ~/Library/Application\ Support/MyLinedChart* ~/Library/Containers/$id/Data 2>/dev/null || true
             "$APP/Contents/MacOS/MyLinedChart" -AppleLanguages "($tag)" -AppleLocale "${tag//-/_}" >> shots/app.log 2>&1 &
             PID=$!
             sleep 20
             if kill -0 $PID 2>/dev/null; then screencapture -x "shots/$code.png" && echo "$code: shot" >> shots/results.txt || bad=$((bad+1)); else echo "$code: app exited" >> shots/results.txt; bad=$((bad+1)); fi
             kill $PID 2>/dev/null || true; sleep 2
+            # Killing the app leaves the "closed unexpectedly" marker behind: clear the marker before the next launch.
+            find ~/Library -name clean-exit.flag -delete 2>/dev/null || true
             MLC_TEST_SKIP_GUIDE=1 "$APP/Contents/MacOS/MyLinedChart" -AppleLanguages "($tag)" -AppleLocale "${tag//-/_}" >> shots/app.log 2>&1 &
             PID=$!
             sleep 20
