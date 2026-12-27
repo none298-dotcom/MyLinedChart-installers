@@ -114,15 +114,20 @@ jobs:
           Write-Host "build: $([System.Environment]::OSVersion.Version)"
 
       - name: Checkout PRIVATE source repo
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: none298-dotcom/MyLinedChart
-          # inputs.ref is only set for workflow_dispatch; a pull_request run
-          # (see the trigger's own comment above, for why this file needs
-          # that too) falls back to the branch this widget work actually
-          # lives on.
-          ref: ${{ inputs.ref || 'windows-watchlist-widget' }}
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        shell: bash
+        env:
+          SRC_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SRC_REF: ${{ inputs.ref || 'windows-watchlist-widget' }}
+          SRC_DIR: .
+        run: |
+          set -eu
+          mkdir -p "$SRC_DIR"; cd "$SRC_DIR"
+          git init -q
+          git remote add origin https://github.com/none298-dotcom/MyLinedChart.git
+          auth="$(printf 'x-access-token:%s' "$SRC_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "${SRC_REF:-HEAD}"
+          git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
 
       - name: Setup .NET (pinned by windows/WidgetProvider/global.json)
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6

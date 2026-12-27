@@ -36,12 +36,22 @@ jobs:
     steps:
       - if: inputs.only != '' && inputs.only != matrix.device
         run: echo "SKIP=1" >> "$GITHUB_ENV"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out source without commit titles
         if: env.SKIP != '1'
-        with:
-          repository: none298-dotcom/MyLinedChart
-          ref: ${{ inputs.ref }}
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        shell: bash
+        env:
+          SRC_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SRC_REF: ${{ inputs.ref }}
+          SRC_DIR: .
+        run: |
+          set -eu
+          mkdir -p "$SRC_DIR"; cd "$SRC_DIR"
+          git init -q
+          git remote add origin https://github.com/none298-dotcom/MyLinedChart.git
+          auth="$(printf 'x-access-token:%s' "$SRC_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "${SRC_REF:-HEAD}"
+          git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
       - name: Build
         if: env.SKIP != '1'
         run: |

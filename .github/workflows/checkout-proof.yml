@@ -32,11 +32,21 @@ jobs:
         run: |
           code=$(node -p "require(process.env.GITHUB_EVENT_PATH).inputs.offer_code || ''")
           if [ -n "$code" ]; then echo "::add-mask::$code"; echo "MLC_TEST_OFFER_CODE=$code" >> "$GITHUB_ENV"; fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: none298-dotcom/MyLinedChart
-          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
-          ref: main
+      - name: Check out source without commit titles
+        shell: bash
+        env:
+          SRC_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SRC_REF: main
+          SRC_DIR: .
+        run: |
+          set -eu
+          mkdir -p "$SRC_DIR"; cd "$SRC_DIR"
+          git init -q
+          git remote add origin https://github.com/none298-dotcom/MyLinedChart.git
+          auth="$(printf 'x-access-token:%s' "$SRC_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "${SRC_REF:-HEAD}"
+          git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
