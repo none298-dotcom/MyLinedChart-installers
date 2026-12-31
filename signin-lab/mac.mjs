@@ -9,11 +9,6 @@ const sh = (c, a) => { try { return execFileSync(c, a, { encoding: "utf8", timeo
 const lines = []; const say = t => { lines.push(t); console.log(t); writeFileSync(`${out}/results.txt`, lines.join("\n")) }
 const lab = await startLab({ port: 443, cert, key })
 writeFileSync("lab-user-script.js", POLLER("https://mylinedchart.com"))
-// Safari's own first start is slow on a new computer: open and close a page before the test.
-sh("open", ["-a", "Safari", "https://mylinedchart.com/lab-warm-up"])
-for (let i = 0; i < 90 && !lab.log.some(e => e.path === "/lab-warm-up"); i++) await wait(1000)
-say(`Safari ready: ${lab.log.some(e => e.path === "/lab-warm-up")}`); await wait(6000); sh("screencapture", ["-x", `${out}/safari-ready.png`]); say(`on screen: ${sh("./mac-window", ["list"]).trim().replace(/\n/g, " ; ").slice(0, 600)}`)
-sh("osascript", ["-e", 'tell application "System Events" to keystroke "w" using command down']); await wait(1500)
 const log = openSync(`${out}/app.log`, "a")
 const child = spawn(`${appPath}/Contents/MacOS/MyLinedChart`, [], { env: { ...process.env, MLC_TEST_RUN: "1", MLC_TEST_SKIP_GUIDE: "1", MLC_TEST_USER_SCRIPT_FILE: `${process.cwd()}/lab-user-script.js` }, stdio: ["ignore", log, log] })
 const run = code => lab.evalByPoll(code)
@@ -48,7 +43,15 @@ const app = {
 }
 let bad = 1
 try {
-  await wait(25000); say(`windows: ${windows()}`)
+  const heard = async ms => { for (const end = Date.now() + ms; Date.now() < end;) { if (lab.heard) return true; await wait(500) } return false }
+  say(`the chart answers: ${await heard(90000)}, connections ${lab.connections || 0}`)
+  // Safari's own first start is slow on a new computer: open and close a page before the test.
+  sh("open", ["-g", "-a", "Safari", "https://mylinedchart.com/lab-warm-up"])
+  for (let i = 0; i < 90 && !lab.log.some(e => e.path === "/lab-warm-up"); i++) await wait(1000)
+  say(`Safari ready: ${lab.log.some(e => e.path === "/lab-warm-up")}`); await wait(5000); say(`closing the first Safari window: ${mwin("list").replace(/\n/g, " ; ").slice(0, 400)}`)
+  events('set frontmost of process "Safari" to true'); await wait(1200); say(mwin("close", "Safari").replace(/\n/g, ", ")); await wait(1500)
+  events(`set frontmost of (first process whose unix id is ${child.pid}) to true`); await wait(2000); lab.heard = 0; say(`the chart still answers: ${await heard(30000)}`)
+  say(`windows: ${windows()}`); sh("screencapture", ["-x", `${out}/ready.png`])
   const results = await signInFlow(lab, app, say); bad = results.filter(r => !r.ok).length
 } catch (e) { say(`STOPPED ${e.stack}`); app.shot("stopped") }
 writeFileSync(`${out}/service-log.json`, JSON.stringify(lab.log, null, 1)); child.kill(); lab.close(); say(bad ? `RESULT: FIX (${bad})` : "RESULT: PASS"); process.exit(bad ? 1 : 0)

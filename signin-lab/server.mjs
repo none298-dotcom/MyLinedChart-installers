@@ -29,6 +29,7 @@ export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
       let body = {}; try { body = JSON.parse(text || "{}") } catch { /* not JSON */ }
       const who = whoOf(req.headers.authorization)
       if (path.startsWith("/__lab/")) {
+        if (path === "/__lab/next") lab.heard = Date.now()
         if (path === "/__lab/next") return send(200, lab.queue.shift() || {})
         if (path === "/__lab/result") { lab.results.set(body.id, body.value); return send(200, {}) }
         if (path === "/__lab/set") { for (const [k, v] of url.searchParams) lab[k] = k === "delay" ? Number(v) : v; return send(200, { answer: lab.answer, delay: lab.delay }) }
@@ -63,8 +64,9 @@ export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
   const server = cert ? https.createServer({ cert: readFileSync(cert), key: readFileSync(key) }, handler) : http.createServer(handler)
   // Runs code in the chart through the page's own poller (apps without DevTools).
   lab.evalByPoll = async (code, ms = 20000) => { const id = ++lab.n; lab.queue.push({ id, code }); for (const end = Date.now() + ms; Date.now() < end;) { if (lab.results.has(id)) return lab.results.get(id); await new Promise(r => setTimeout(r, 100)) } throw new Error("the chart did not answer") }
+  server.on("tlsClientError", e => { if (lab.log.length < 400) lab.note("tls error", { why: String(e.code || e.message).slice(0, 80) }) }); server.on("connection", () => { lab.connections = (lab.connections || 0) + 1 })
   return new Promise((ok, no) => server.once("error", no).listen(port, () => ok(Object.assign(lab, { port: server.address().port, close: () => server.close() }))))
 }
-export const POLLER = base => `;(()=>{if(window.__labOn)return;window.__labOn=1;const go=async()=>{try{const c=await(await fetch(${JSON.stringify(base)}+"/__lab/next")).json();if(c&&c.code){let v;try{v=await (0,eval)(c.code)}catch(e){v="error: "+(e&&e.message)}await fetch(${JSON.stringify(base)}+"/__lab/result",{method:"POST",body:JSON.stringify({id:c.id,value:v})})}}catch(e){}setTimeout(go,300)};go()})();`
+export const POLLER = base => `;(()=>{if(window.__labOn)return;window.__labOn=1;const go=async()=>{try{const a=new AbortController(),q=setTimeout(()=>a.abort(),4000);const c=await(await fetch(${JSON.stringify(base)}+"/__lab/next",{signal:a.signal})).json();clearTimeout(q);if(c&&c.code){let v;try{v=await (0,eval)(c.code)}catch(e){v="error: "+(e&&e.message)}await fetch(${JSON.stringify(base)}+"/__lab/result",{method:"POST",body:JSON.stringify({id:c.id,value:v})})}}catch(e){}setTimeout(go,300)};go()})();`
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(/[\\/]/).pop())) { const l = await startLab({ port: Number(process.argv[2] || 8799) }); console.log("lab on", l.port) }
