@@ -616,7 +616,7 @@ jobs:
           # is not enough by itself -- main.js could handle the bridge message
           # and still build a broken URL. startDesktopSignIn() (main.js) logs
           # the exact URL it is about to hand to shell.openExternal:
-          #   console.log('[auth] opening desktop sign-in:', loginUrl)
+          #   (since 1.0.90 only the fact, so the address is read from the browser it opened)
           # Check three things against that one line:
           #   /signup                        -> start_signup routed to the
           #                                      SIGNUP path, not silently
@@ -635,13 +635,23 @@ jobs:
           # $env:SIGNUP_CLICKED is still whatever it was when the process
           # started (i.e. unset), so it must not be read here.
           if ($signupClicked) {
-            $signInLine = ($crashText -split "`n") | Where-Object { $_ -match '\[auth\] opening desktop sign-in:' } | Select-Object -Last 1
+            $signInLine = ($crashText -split "`n") | Where-Object { $_ -match '\[auth\] opening desktop sign-in' } | Select-Object -Last 1
             if (-not $signInLine) {
-              $signupFailReason = "No '[auth] opening desktop sign-in:' line in stdout after clicking sign in. startDesktopSignIn() never ran, or the bridge message was dropped again -- the exact silent-failure shape of the two prior Store rejections."
+              $signupFailReason = "No '[auth] opening desktop sign-in' line in stdout after clicking sign in. startDesktopSignIn() never ran, or the bridge message was dropped again -- the exact silent-failure shape of the two prior Store rejections."
             } else {
-              Write-Host "sign-in log line: $signInLine"
-              $urlMatch = [regex]::Match($signInLine, '\[auth\] opening desktop sign-in:\s*(\S+)')
-              $signInUrl = if ($urlMatch.Success) { $urlMatch.Groups[1].Value } else { '' }
+              # The app no longer writes the sign-in address to its log (1.0.90). Read what the browser was
+              # really given instead. This repo is public: the address itself is never printed.
+              $signInUrl = ''
+              for ($w = 0; $w -lt 20 -and -not $signInUrl; $w++) {
+                $signInUrl = Get-CimInstance Win32_Process | ForEach-Object { [string]$_.CommandLine } |
+                  ForEach-Object { [regex]::Match($_, 'https://(www\.)?mylinedchart\.com/(login|signup)\?\S+').Value } |
+                  Where-Object { $_ } | Select-Object -First 1
+                if (-not $signInUrl) { Start-Sleep -Seconds 1 }
+              }
+              if (-not $signInUrl) {   # versions before 1.0.90
+                $urlMatch = [regex]::Match($signInLine, '\[auth\] opening desktop sign-in:\s*(\S+)')
+                $signInUrl = if ($urlMatch.Success) { $urlMatch.Groups[1].Value } else { '' }
+              }
               # ⚠ DECODE BEFORE MATCHING. The PKCE parameters ride inside the `next=`
               # query parameter, so they arrive percent-encoded:
               #   ...next=%2Fdesktop-auth%2F...%26code_challenge%3DZXZ...
@@ -657,21 +667,21 @@ jobs:
                 $decodedUrl = $nextUrl
               }
               if (-not $signInUrl) {
-                $signupFailReason = "Found the sign-in log line but could not parse a URL out of it: $signInLine"
+                $signupFailReason = "Found the sign-in log line but no browser was given a sign-in address"
               } elseif ($decodedUrl -notmatch '/signup' -and $decodedUrl -notmatch '/login') {
                 # ⚠ Was: /signup only. The surviving entry point is the account
                 # menu's Sign In, which posts mode=start_reauth and main.js maps
                 # to LOGIN_PATH ('/login') -- correct behaviour that the old
                 # assertion would have failed. Either auth path is a pass; what
                 # must never regress is the PKCE handshake below.
-                $signupFailReason = "The sign-in URL contains neither /login nor /signup ($signInUrl) - desktopAuthFlow is not reaching startDesktopSignIn with a real auth path."
+                $signupFailReason = "The sign-in URL contains neither /login nor /signup - desktopAuthFlow is not reaching startDesktopSignIn with a real auth path."
               } elseif ($decodedUrl -notmatch 'code_challenge=') {
-                $signupFailReason = "The sign-in URL is missing code_challenge= ($signInUrl) - the PKCE handshake is not in the authorize URL; the server will reject this sign-in."
+                $signupFailReason = "The sign-in URL is missing code_challenge= - the PKCE handshake is not in the authorize URL; the server will reject this sign-in."
               } elseif ($decodedUrl -notmatch 'code_challenge_method=S256') {
-                $signupFailReason = "The sign-in URL is missing code_challenge_method=S256 ($signInUrl) - PKCE is present but not using the S256 method the server requires; the server will reject this sign-in."
+                $signupFailReason = "The sign-in URL is missing code_challenge_method=S256 - PKCE is present but not using the S256 method the server requires; the server will reject this sign-in."
               } else {
                 $signupLogOk = $true
-                Write-Host "Sign-in URL carries an auth path + code_challenge + code_challenge_method=S256: $signInUrl"
+                Write-Host "Sign-in URL carries an auth path + code_challenge + code_challenge_method=S256."
               }
             }
           } else {
