@@ -49,5 +49,15 @@ export async function signInFlow(lab, app, say) {
   await press(); const before = exchanges().length; await app.finish("A"); await until(() => exchanges().length > before); await app.signOut(); await wait(9000)
   await check("a slow answer after sign out signs nobody in", !(await app.signedIn())); lab.delay = 0
   await check("signing in once more works", (await press()) && (await app.finish("A"), await until(() => app.signedIn())))
+  // Someone with a plan signs out: the plan of the account must go from the top button at once.
+  if (app.label) {
+    await app.signOut(); await until(async () => !(await app.signedIn())); lab.plan = true
+    await press(); await app.finish("A")
+    await check("an account with a plan shows Account", await until(async () => (await app.label()) === "Account", 30000), await app.label())
+    await app.signOut()
+    await check("signing out of that account shows Sign in", await until(async () => (await app.label()) === "Sign in", 8000), await app.label())
+    await wait(9000)
+    await check("and stays that way", (await app.label()) === "Sign in" && !(await app.signedIn()), await app.label()); lab.plan = false
+  }
   return results
 }

@@ -62,7 +62,7 @@ export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
       if (path === "/auth/v1/user") return IDS[who] ? send(200, user(who)) : send(401, { msg: "invalid session" })
       if (path === "/auth/v1/logout") return res.writeHead(204).end()
       if (path === "/auth/v1/token") { const w = (/^lab-refresh-([AB])-/.exec(String(body.refresh_token)) || [])[1]; return w ? send(200, { access_token: jwt(w), token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: `lab-refresh-${w}-${crypto.randomUUID()}`, user: user(w) }) : send(400, { msg: "no session" }) }
-      if (path === "/api/entitlement/token") return who && who !== "other" ? send(200, { token: `${b64({ alg: "none" })}.${b64({ sub: IDS[who], lab: who })}.lab`, exp: Math.floor(Date.now() / 1000) + 3600, entitled: false, status: "none" }) : send(401, {})
+      if (path === "/api/entitlement/token") return who && who !== "other" ? send(200, { token: `${b64({ alg: "none" })}.${b64({ sub: IDS[who], lab: who })}.lab`, exp: Math.floor(Date.now() / 1000) + 3600, entitled: !!lab.plan, status: lab.plan ? "active" : "none" }) : send(401, {})
       if (path === "/api/billing/checkout") return who && who !== "other" ? send(200, { checkoutUrl: `https://checkout.stripe.com/c/pay/cs_test_lab_${who}`, attemptId: crypto.randomBytes(12).toString("hex") }) : send(401, {})
       if (path.startsWith("/api/")) return send(404, {})
       return page("Test page", `<p>${path}</p>`)

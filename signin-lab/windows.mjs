@@ -20,6 +20,7 @@ const post = o => run(`window.webkit.messageHandlers.app.postMessage(${JSON.stri
 const app = {
   press: () => run("requestDesktopReauthFlow('')").then(v => v),
   signedIn: async () => (await run(`!document.getElementById("userMenuSignOutButton")?.classList.contains("hidden")`)) === true,
+  label: () => run(`document.querySelector("#trialCtaChipLabel .ls")?.textContent || ""`),
   signOut: () => post({ action: "desktopSignOut" }),
   closeBrowser: () => ps("Get-Process msedge,chrome,firefox -ErrorAction SilentlyContinue | Stop-Process -Force"),
   reply: url => ps(`Start-Process '${url}'`),

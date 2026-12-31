@@ -33,6 +33,7 @@ const app = {
     say(`on screen: ${mwin("list").replace(/\n/g, " ; ").slice(0, 900)}`)
   },
   signedIn: async () => (await run(`!document.getElementById("userMenuSignOutButton")?.classList.contains("hidden")`)) === true,
+  label: () => run(`document.querySelector("#trialCtaChipLabel .ls")?.textContent || ""`),
   signOut: () => post({ action: "desktopSignOut" }),
   // The Mac shows sign-in in a browser window tied to the app; closing that window is how a person backs out.
   closeBrowser: async () => { await wait(2500); sh("screencapture", ["-x", `${out}/browser-open.png`]); say(`closing the browser: ${mwin("close", "Safari").replace(/\n/g, ", ")}`); await wait(2000); sh("screencapture", ["-x", `${out}/browser-closed.png`]); say(`on screen: ${mwin("list").replace(/\n/g, " ; ").slice(0, 600)}`) },
