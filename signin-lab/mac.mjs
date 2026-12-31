@@ -38,7 +38,8 @@ const app = {
   closeBrowser: async () => { await wait(2500); sh("screencapture", ["-x", `${out}/browser-open.png`]); say(`closing the browser: ${mwin("close", "Safari").replace(/\n/g, ", ")}`); await wait(2000); sh("screencapture", ["-x", `${out}/browser-closed.png`]); say(`on screen: ${mwin("list").replace(/\n/g, " ; ").slice(0, 600)}`) },
   // The open page moves on to the chosen account, like a person finishing there.
   finish: async who => { const login = lab.logins.at(-1); lab.go.set(login.state, lab.reply(login, who)); await wait(3000); if (lab.go.has(login.state)) say("finish: the page did not pick up its answer") },
-  openCheckout: async () => { seen = lab.log.length; await post({ action: "showPaywall", plan: "annual_now", offer: "" }) },
+  // The direct Mac app pays on the web: the same link the chart opens when a plan is picked.
+  openCheckout: async () => { seen = lab.log.length; await run(`window.open("https://mylinedchart.com/checkout/start?billingCycle=annual&startOption=start_now&src=app_demo_gate&appPlatform=mac","_blank","noopener"),1`) },
   checkout: async () => { const page = lab.log.slice(seen).filter(e => e.what === "payment page").at(-1); const w = windows(); return page && w.split(",").length > 1 ? page.who : "" },
   shot: name => sh("screencapture", ["-x", `${out}/${name}.png`])
 }
