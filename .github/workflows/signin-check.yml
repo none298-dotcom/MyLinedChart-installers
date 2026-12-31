@@ -1,0 +1,129 @@
+name: Sign-in check
+# Signs in, switches accounts and signs out in the Windows and Mac apps against a stand-in service with two made-up accounts.
+# mylinedchart.com points at the stand-in on these throwaway computers only. No real account, no payment. Test only.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Private-repo SHA (Mac build)"
+        required: true
+      windows_run:
+        description: "Run id of the Windows build to install (empty: skip Windows)"
+        default: ""
+      mac:
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    if: inputs.windows_run != ''
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install the built app
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.windows_run }}
+        run: |
+          gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n MyLinedChart-Windows-Setup -D dl
+          $exe = (Get-ChildItem dl -Recurse -Filter *.exe | Select-Object -First 1).FullName
+          Start-Process $exe -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs","$env:ProgramFiles" -Recurse -Filter MyLinedChart.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          "APP=$($app.FullName)" >> $env:GITHUB_ENV
+          "installed version $($app.VersionInfo.ProductVersion)"
+      - name: Point the test computer at the stand-in
+        shell: bash
+        env:
+          MSYS_NO_PATHCONV: "1"
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout lab-key.pem -out lab-cert.pem -subj "/CN=Sign-in test" -addext "subjectAltName=DNS:mylinedchart.com,DNS:www.mylinedchart.com,DNS:checkout.stripe.com" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
+          printf '\n127.0.0.1 mylinedchart.com www.mylinedchart.com checkout.stripe.com\n' >> /c/Windows/System32/drivers/etc/hosts
+          certutil -addstore -f Root lab-cert.pem > /dev/null
+      - name: Sign in, switch, sign out
+        shell: pwsh
+        run: node signin-lab/windows.mjs "$env:APP" "$PWD/lab-cert.pem" "$PWD/lab-key.pem"
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt
+        if: always()
+        shell: bash
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+        run: |
+          [ -d shots ] || { echo "nothing to upload"; exit 0; }
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out signin-windows.tar.gz.enc ci-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: signin-windows
+          path: signin-windows.tar.gz.enc
+  mac:
+    if: inputs.mac
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out source without commit titles
+        shell: bash
+        env:
+          SRC_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          SRC_REF: ${{ inputs.ref }}
+          SRC_DIR: .
+        run: |
+          set -eu
+          mkdir -p "$SRC_DIR"; cd "$SRC_DIR"
+          git init -q
+          git remote add origin https://github.com/none298-dotcom/MyLinedChart.git
+          auth="$(printf 'x-access-token:%s' "$SRC_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "${SRC_REF:-HEAD}"
+          git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
+      - name: Build
+        run: |
+          mkdir -p shots
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          PROJ=$(sed -n 's/^XCODE_PROJECT="$PROJECT_DIR\/\(.*\)"/\1/p' build-native-app.sh)
+          SCHEME=$(sed -n 's/^XCODE_SCHEME="\(.*\)"/\1/p' build-native-app.sh)
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -derivedDataPath "$PWD/dd" CODE_SIGNING_ALLOWED=NO build > shots/build.log 2>&1 || { echo "build failed, see the encrypted upload"; exit 1; }
+          APP=dd/Build/Products/Release/MyLinedChart.app
+          mkdir -p "$APP/Contents/Resources/chart" && cp -R web/public/chart/. "$APP/Contents/Resources/chart/"
+          cp mac-app-src/Info.plist "$APP/Contents/Info.plist"
+          # A .proof bundle id lets MLC_TEST_SKIP_GUIDE open the chart screen instead of the Welcome Guide.
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.littlebirdtrading.mylinedchart.proof" "$APP/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP" >> shots/build.log 2>&1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Point the test computer at the stand-in
+        run: |
+          git clone -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/lab"
+          cp -R "$RUNNER_TEMP/lab/signin-lab" .
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout lab-key.pem -out lab-cert.pem -subj "/CN=Sign-in test" -addext "subjectAltName=DNS:mylinedchart.com,DNS:www.mylinedchart.com,DNS:checkout.stripe.com" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
+          printf '\n127.0.0.1 mylinedchart.com www.mylinedchart.com checkout.stripe.com\n' | sudo tee -a /etc/hosts > /dev/null
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain lab-cert.pem
+          APP=$PWD/dd/Build/Products/Release/MyLinedChart.app
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
+      - name: Sign in, switch, sign out
+        run: sudo -E "$(which node)" -e 'console.log("node ok")' && node signin-lab/mac.mjs "$PWD/dd/Build/Products/Release/MyLinedChart.app" "$PWD/lab-cert.pem" "$PWD/lab-key.pem"
+      # This repo is public: screenshots and logs are uploaded encrypted (open with scripts/decrypt-ci-proof.sh in the main repo).
+      - name: Encrypt
+        if: always()
+        shell: bash
+        env:
+          CERT: ${{ vars.CI_PROOF_CERT }}
+        run: |
+          [ -d shots ] || { echo "nothing to upload"; exit 0; }
+          printf '%s\n' "$CERT" > ci-cert.pem
+          tar -czf - shots | openssl cms -encrypt -binary -aes-256-cbc -outform DER -out signin-mac.tar.gz.enc ci-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: signin-mac
+          path: signin-mac.tar.gz.enc
