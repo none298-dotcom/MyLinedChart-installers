@@ -3,11 +3,12 @@ import { spawn, execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync, openSync } from "node:fs"
 import { startLab, POLLER } from "./server.mjs"
 import { signInFlow } from "./flow.mjs"
+import { startDns } from "./dns.mjs"
 const [, , appPath, cert, key] = process.argv
 const wait = ms => new Promise(r => setTimeout(r, ms)), out = "shots"; mkdirSync(out, { recursive: true })
 const sh = (c, a) => { try { return execFileSync(c, a, { encoding: "utf8", timeout: 20000 }) } catch (e) { return `error ${e.stderr || e.message}` } }
 const lines = []; const say = t => { lines.push(t); console.log(t); writeFileSync(`${out}/results.txt`, lines.join("\n")) }
-const lab = await startLab({ port: 443, cert, key })
+const lab = await startLab({ port: 443, cert, key }), dns = await startDns()
 writeFileSync("lab-user-script.js", POLLER("https://mylinedchart.com"))
 const log = openSync(`${out}/app.log`, "a")
 const child = spawn(`${appPath}/Contents/MacOS/MyLinedChart`, [], { env: { ...process.env, MLC_TEST_RUN: "1", MLC_TEST_SKIP_GUIDE: "1", MLC_TEST_USER_SCRIPT_FILE: `${process.cwd()}/lab-user-script.js` }, stdio: ["ignore", log, log] })
@@ -51,6 +52,8 @@ try {
   say(`Safari ready: ${lab.log.some(e => e.path === "/lab-warm-up")}`); await wait(5000); say(`closing the first Safari window: ${mwin("list").replace(/\n/g, " ; ").slice(0, 400)}`)
   events('set frontmost of process "Safari" to true'); await wait(1200); say(mwin("close", "Safari").replace(/\n/g, ", ")); await wait(1500)
   events(`set frontmost of (first process whose unix id is ${child.pid}) to true`); await wait(2000); lab.heard = 0; say(`the chart still answers: ${await heard(30000)}`)
+  say(`names asked: ${[...new Set(dns.seen)].join(", ").slice(0, 300)}`)
+  if (!lab.log.some(e => e.path === "/lab-warm-up")) throw new Error("Safari does not reach the stand-in")
   say(`windows: ${windows()}`); sh("screencapture", ["-x", `${out}/ready.png`])
   const results = await signInFlow(lab, app, say); bad = results.filter(r => !r.ok).length
 } catch (e) { say(`STOPPED ${e.stack}`); app.shot("stopped") }

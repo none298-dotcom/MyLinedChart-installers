@@ -109,7 +109,12 @@ jobs:
           cp -R "$RUNNER_TEMP/lab/signin-lab" .
           swiftc -O signin-lab/mac-window.swift -o mac-window
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout lab-key.pem -out lab-cert.pem -subj "/CN=Sign-in test" -addext "subjectAltName=DNS:mylinedchart.com,DNS:www.mylinedchart.com,DNS:checkout.stripe.com" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
-          printf '\n127.0.0.1 mylinedchart.com www.mylinedchart.com checkout.stripe.com\n' | sudo tee -a /etc/hosts > /dev/null
+          # Safari also reads the site's newer address records, which skip the hosts file: answer those here and block the live addresses.
+          live=$(for h in mylinedchart.com www.mylinedchart.com checkout.stripe.com; do dig +short A $h; dig +short AAAA $h; done | grep -E '^[0-9a-f.:]+$' | sort -u | paste -sd, -)
+          sudo mkdir -p /etc/resolver
+          for d in mylinedchart.com checkout.stripe.com; do printf 'nameserver 127.0.0.1\nport 5399\ntimeout 2\n' | sudo tee /etc/resolver/$d > /dev/null; done
+          printf 'pass all\nblock return out quick proto { tcp udp } to { %s }\nblock return out quick proto udp to any port 443\n' "$live" | sudo pfctl -Ef - 2>/dev/null || echo "address block not set"
+          printf '\n127.0.0.1 mylinedchart.com www.mylinedchart.com checkout.stripe.com\n' | sudo tee -a /etc/hosts > /dev/null; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain lab-cert.pem
           APP=$PWD/dd/Build/Products/Release/MyLinedChart.app
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
