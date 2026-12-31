@@ -7,7 +7,9 @@ import { readFileSync } from "node:fs"
 
 const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url")
 const IDS = { A: "aaaaaaaa-0000-4000-8000-000000000001", B: "bbbbbbbb-0000-4000-8000-000000000002" }
-const jwt = who => `${b64({ alg: "none" })}.${b64({ sub: IDS[who], email: `${who.toLowerCase()}@example.test`, exp: Math.floor(Date.now() / 1000) + 3600, lab: who, n: crypto.randomUUID() })}.lab`
+const jwt = who => `${b64({ alg: "none" })}.${b64({ sub: IDS[who], email: `${who.toLowerCase()}@example.test`, exp: Math.floor(Date.now() / 1000) + 3600, lab: who, session_id: crypto.randomUUID() })}.lab`
+const DAY = "2026-01-01T00:00:00.000000Z"
+const user = who => ({ id: IDS[who], aud: "authenticated", role: "authenticated", email: `${who.toLowerCase()}@example.test`, phone: "", app_metadata: { provider: "email", providers: ["email"] }, user_metadata: {}, identities: [], created_at: DAY, updated_at: DAY, is_anonymous: false })
 const whoOf = header => { try { return JSON.parse(Buffer.from(String(header).split(" ")[1].split(".")[1], "base64url")).lab || "other" } catch { return header ? "other" : "" } }
 
 export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
@@ -55,6 +57,11 @@ export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
         return ok ? send(200, { access_token: jwt(claim.who), refresh_token: `lab-refresh-${claim.who}-${crypto.randomUUID()}`, expires_at: Math.floor(Date.now() / 1000) + 3600, user_id: IDS[claim.who] }) : send(400, { error: "Invalid or expired sign-in code." })
       }
       lab.note("request", { path, method: req.method, who })
+      // The Mac app also asks where the accounts live, and then who the new session belongs to.
+      if (path === "/api/desktop/auth/native-config") return send(200, { supabaseUrl: `${cert ? "https" : "http"}://${req.headers.host}`, supabasePublishableKey: "lab-publishable-key" })
+      if (path === "/auth/v1/user") return IDS[who] ? send(200, user(who)) : send(401, { msg: "invalid session" })
+      if (path === "/auth/v1/logout") return res.writeHead(204).end()
+      if (path === "/auth/v1/token") { const w = (/^lab-refresh-([AB])-/.exec(String(body.refresh_token)) || [])[1]; return w ? send(200, { access_token: jwt(w), token_type: "bearer", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: `lab-refresh-${w}-${crypto.randomUUID()}`, user: user(w) }) : send(400, { msg: "no session" }) }
       if (path === "/api/entitlement/token") return who && who !== "other" ? send(200, { token: `${b64({ alg: "none" })}.${b64({ sub: IDS[who], lab: who })}.lab`, exp: Math.floor(Date.now() / 1000) + 3600, entitled: false, status: "none" }) : send(401, {})
       if (path === "/api/billing/checkout") return who && who !== "other" ? send(200, { checkoutUrl: `https://checkout.stripe.com/c/pay/cs_test_lab_${who}`, attemptId: crypto.randomBytes(12).toString("hex") }) : send(401, {})
       if (path.startsWith("/api/")) return send(404, {})
