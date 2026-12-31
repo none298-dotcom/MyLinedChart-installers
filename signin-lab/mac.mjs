@@ -9,39 +9,37 @@ const sh = (c, a) => { try { return execFileSync(c, a, { encoding: "utf8", timeo
 const lines = []; const say = t => { lines.push(t); console.log(t); writeFileSync(`${out}/results.txt`, lines.join("\n")) }
 const lab = await startLab({ port: 443, cert, key })
 writeFileSync("lab-user-script.js", POLLER("https://mylinedchart.com"))
+// Safari's own first start is slow on a new computer: open and close a page before the test.
+sh("open", ["-a", "Safari", "https://mylinedchart.com/lab-warm-up"])
+for (let i = 0; i < 90 && !lab.log.some(e => e.path === "/lab-warm-up"); i++) await wait(1000)
+say(`Safari ready: ${lab.log.some(e => e.path === "/lab-warm-up")}`); await wait(6000); sh("screencapture", ["-x", `${out}/safari-ready.png`]); say(`on screen: ${sh("./mac-window", ["list"]).trim().replace(/\n/g, " ; ").slice(0, 600)}`)
+sh("osascript", ["-e", 'tell application "System Events" to keystroke "w" using command down']); await wait(1500)
 const log = openSync(`${out}/app.log`, "a")
 const child = spawn(`${appPath}/Contents/MacOS/MyLinedChart`, [], { env: { ...process.env, MLC_TEST_RUN: "1", MLC_TEST_SKIP_GUIDE: "1", MLC_TEST_USER_SCRIPT_FILE: `${process.cwd()}/lab-user-script.js` }, stdio: ["ignore", log, log] })
 const run = code => lab.evalByPoll(code)
 const post = o => run(`window.webkit.messageHandlers.app.postMessage(${JSON.stringify(o)}),1`)
 const windows = () => sh("osascript", ["-e", `tell application "System Events" to get name of windows of (first process whose unix id is ${child.pid})`]).trim()
 const events = what => sh("osascript", ["-e", `tell application "System Events" to ${what}`]).trim()
-const CONTINUE = [
-  ["button", `tell application "System Events"
-repeat with p in (every process whose name is in {"UserNotificationCenter", "Safari", "SafariLaunchAgent", "AuthenticationServicesAgent", "CoreServicesUIAgent", "MyLinedChart"})
-repeat with w in windows of p
-if exists button "Continue" of w then
-click button "Continue" of w
-return "clicked in " & name of p
-end if
-end repeat
-end repeat
-return "no button found"
-end tell`],
-  ["Return key", 'tell application "System Events" to key code 36'],
-  ["position", 'tell application "System Events" to click at {571, 323}']
-]
+const mwin = (...a) => sh("./mac-window", a).trim()
 let seen = 0, prompts = 0
 const app = {
   // macOS asks "MyLinedChart wants to use mylinedchart.com to sign in" first; a person presses Continue.
   press: async () => {
     lab.answer = "hold"; const n = lab.logins.length
     await post({ action: "desktopAuthFlow", mode: "start_reauth", message: "" })
-    for (const [how, script] of CONTINUE) { await wait(2500); if (lab.logins.length > n) return; sh("screencapture", ["-x", `${out}/prompt-${++prompts}.png`]); const r = sh("osascript", ["-e", script]).trim(); say(`Continue by ${how}: ${r.slice(0, 160) || "sent"}`); await wait(4000); if (lab.logins.length > n) return }
+    const opened = async ms => { for (const end = Date.now() + ms; Date.now() < end;) { if (lab.logins.length > n) return true; await wait(300) } return false }
+    for (const how of ["mouse", "Return key", "mouse", "Return key"]) {
+      if (await opened(5000)) return
+      sh("screencapture", ["-x", `${out}/prompt-${++prompts}.png`])
+      const r = how === "mouse" ? mwin("click", "Safari,Authentication,UserNotification,CoreServices,MyLinedChart", "200", "330", "0.73", "0.87") : sh("osascript", ["-e", 'tell application "System Events" to key code 36'])
+      say(`Continue by ${how}: ${r.trim().replace(/\n/g, ", ").slice(0, 200) || "sent"}`); if (await opened(25000)) return
+    }
+    say(`on screen: ${mwin("list").replace(/\n/g, " ; ").slice(0, 900)}`)
   },
   signedIn: async () => (await run(`!document.getElementById("userMenuSignOutButton")?.classList.contains("hidden")`)) === true,
   signOut: () => post({ action: "desktopSignOut" }),
   // The Mac shows sign-in in a browser window tied to the app; closing that window is how a person backs out.
-  closeBrowser: async () => { say(`browser windows: ${events('get name of windows of process "Safari"')}`); events('tell process "Safari" to click (first button of window 1 whose subrole is "AXCloseButton")'); await wait(1500); say(`browser windows after closing: ${events('get name of windows of process "Safari"')}`) },
+  closeBrowser: async () => { await wait(2500); sh("screencapture", ["-x", `${out}/browser-open.png`]); say(`closing the browser: ${mwin("close", "Safari").replace(/\n/g, ", ")}`); await wait(2000); sh("screencapture", ["-x", `${out}/browser-closed.png`]); say(`on screen: ${mwin("list").replace(/\n/g, " ; ").slice(0, 600)}`) },
   // The open page moves on to the chosen account, like a person finishing there.
   finish: async who => { const login = lab.logins.at(-1); lab.go.set(login.state, lab.reply(login, who)); await wait(3000); if (lab.go.has(login.state)) say("finish: the page did not pick up its answer") },
   openCheckout: async () => { seen = lab.log.length; await post({ action: "showPaywall", plan: "annual_now", offer: "" }) },

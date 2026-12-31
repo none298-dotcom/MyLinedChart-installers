@@ -107,6 +107,7 @@ jobs:
         run: |
           git clone -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/lab"
           cp -R "$RUNNER_TEMP/lab/signin-lab" .
+          swiftc -O signin-lab/mac-window.swift -o mac-window
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout lab-key.pem -out lab-cert.pem -subj "/CN=Sign-in test" -addext "subjectAltName=DNS:mylinedchart.com,DNS:www.mylinedchart.com,DNS:checkout.stripe.com" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
           printf '\n127.0.0.1 mylinedchart.com www.mylinedchart.com checkout.stripe.com\n' | sudo tee -a /etc/hosts > /dev/null
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain lab-cert.pem
