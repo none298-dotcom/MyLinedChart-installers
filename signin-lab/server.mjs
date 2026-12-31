@@ -11,7 +11,7 @@ const jwt = who => `${b64({ alg: "none" })}.${b64({ sub: IDS[who], email: `${who
 const whoOf = header => { try { return JSON.parse(Buffer.from(String(header).split(" ")[1].split(".")[1], "base64url")).lab || "other" } catch { return header ? "other" : "" } }
 
 export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
-  const lab = { log: [], logins: [], codes: new Map(), answer, delay: 0, queue: [], results: new Map(), n: 0 }
+  const lab = { log: [], logins: [], codes: new Map(), answer, delay: 0, queue: [], results: new Map(), go: new Map(), n: 0 }
   // The reply the browser brings back to the app for one opened sign-in page.
   lab.reply = (login, who) => {
     const code = crypto.randomUUID()
@@ -32,6 +32,7 @@ export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
         if (path === "/__lab/next") return send(200, lab.queue.shift() || {})
         if (path === "/__lab/result") { lab.results.set(body.id, body.value); return send(200, {}) }
         if (path === "/__lab/set") { for (const [k, v] of url.searchParams) lab[k] = k === "delay" ? Number(v) : v; return send(200, { answer: lab.answer, delay: lab.delay }) }
+        if (path === "/__lab/go") { const state = url.searchParams.get("state"), to = lab.go.get(state) || ""; lab.go.delete(state); return send(200, { to }) }
         if (path === "/__lab/log") return send(200, { log: lab.log, logins: lab.logins })
         if (path === "/__lab/reply") { const l = lab.logins.at(Number(url.searchParams.get("login") ?? -1)); return send(200, { url: l ? lab.reply(l, url.searchParams.get("who") || "A") : "" }) }
         return send(404, {})
@@ -43,7 +44,7 @@ export function startLab({ port = 0, cert, key, answer = "hold" } = {}) {
         if (!lab.logins.some(l => l.state === login.state)) { lab.logins.push(login); lab.note("sign-in page opened", { path, s256: login.method === "S256" && /^[\w-]{43}$/.test(login.challenge) }) }
         const back = w => lab.reply(login, w)
         if (IDS[lab.answer]) { const to = back(lab.answer); return page("Returning to the app", `<p><a href="${to.replace(/&/g, "&amp;")}">Open the app</a></p><script>location.replace(${JSON.stringify(to)})</script>`) }
-        return page("Test sign in", Object.keys(IDS).map(w => `<p><a style="display:block;padding:18px;border:1px solid #888;border-radius:30px;margin:20px auto;max-width:320px" href="${back(w).replace(/&/g, "&amp;")}">Sign in as ${w}</a></p>`).join(""))
+        return page("Test sign in", Object.keys(IDS).map(w => `<p><a style="display:block;padding:18px;border:1px solid #888;border-radius:30px;margin:20px auto;max-width:320px" href="${back(w).replace(/&/g, "&amp;")}">Sign in as ${w}</a></p>`).join("") + `<script>setInterval(async()=>{const r=await(await fetch("/__lab/go?state="+encodeURIComponent(${JSON.stringify(login.state).replace(/</g, "\\u003c")}))).json();if(r.to)location.href=r.to},400)</script>`)
       }
       if (path === "/api/desktop/auth/exchange") {
         const claim = lab.codes.get(body.code); lab.codes.delete(body.code)

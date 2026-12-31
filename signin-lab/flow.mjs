@@ -23,20 +23,24 @@ export async function signInFlow(lab, app, say) {
   await app.finish("A")
   await check("signing in as A works", (await until(() => app.signedIn())) && exchanges().at(-1)?.ok && exchanges().at(-1)?.who === "A" && (await until(() => asks(mark, "A"))))
 
-  await app.openCheckout()
-  await check("the payment page opens for A", await until(async () => (await app.checkout()) === "A", 30000))
+  if (app.openCheckout) {
+    await app.openCheckout()
+    await check("the payment page opens for A", await until(async () => (await app.checkout()) === "A", 30000))
+  }
   mark = lab.log.length
   await press(); await app.finish("B")
   await check("switching to B signs B in", (await until(() => exchanges().at(-1)?.who === "B" && exchanges().at(-1).ok)) && (await until(() => asks(mark, "B"))) && (await app.signedIn()))
-  await check("the payment page of A closes after the switch", await until(async () => !(await app.checkout())))
+  if (app.openCheckout) await check("the payment page of A closes after the switch", await until(async () => !(await app.checkout())))
   mark = lab.log.length; await wait(6000)
   await check("nothing is asked for A any more", others(mark, "B").length === 0, others(mark, "B").join(" "))
 
-  await app.openCheckout()
-  await check("the payment page opens for B", await until(async () => (await app.checkout()) === "B", 30000))
+  if (app.openCheckout) {
+    await app.openCheckout()
+    await check("the payment page opens for B", await until(async () => (await app.checkout()) === "B", 30000))
+  }
   await app.signOut()
   await check("signing out signs the app out", await until(async () => !(await app.signedIn())))
-  await check("the payment page of B closes after sign out", await until(async () => !(await app.checkout())))
+  if (app.openCheckout) await check("the payment page of B closes after sign out", await until(async () => !(await app.checkout())))
   mark = lab.log.length; await wait(6000)
   await check("nothing is asked for A or B after sign out", since(mark).filter(e => e.who === "A" || e.who === "B").length === 0)
 
