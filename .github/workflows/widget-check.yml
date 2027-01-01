@@ -7,6 +7,12 @@ on:
       ref:
         description: "Private-repo SHA"
         required: true
+      tools_ref:
+        description: "Private-repo SHA with the test files (empty: the same)"
+        default: ""
+      os:
+        description: "Computers, as a JSON list"
+        default: '["windows-latest","windows-11-arm"]'
 permissions:
   contents: read
 jobs:
@@ -14,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        os: ${{ fromJSON(inputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -23,6 +29,7 @@ jobs:
         env:
           SRC_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
           SRC_REF: ${{ inputs.ref }}
+          TOOLS_REF: ${{ inputs.tools_ref }}
         run: |
           set -eu
           git init -q
@@ -32,6 +39,10 @@ jobs:
           echo "::add-mask::$auth"
           git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$SRC_REF"
           git -c advice.detachedHead=false checkout -q --force FETCH_HEAD
+          if [ -n "$TOOLS_REF" ]; then
+            git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --depth 1 origin "$TOOLS_REF"
+            git checkout -q FETCH_HEAD -- tools/widgets/windows-check tools/widgets/sample-snapshot.mjs
+          fi
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
